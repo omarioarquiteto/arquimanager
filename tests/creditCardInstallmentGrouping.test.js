@@ -351,7 +351,7 @@ test('projeta as parcelas do C6 pelo ciclo explícito da fatura, não pela data 
   assert.equal(purchase.endMonth, '2027-07');
 });
 
-test('usa o fechamento do C6 para iniciar na fatura seguinte quando a compra ocorre após o corte', () => {
+test('usa o fechamento real da fatura para iniciar a parcela 1 no mês correto e desloca a sequência sem ciclo explícito', () => {
   const months = [
     '2026-01-23', '2026-02-23', '2026-03-23', '2026-04-23', '2026-05-23',
     '2026-06-23', '2026-07-23', '2026-08-23', '2026-09-23', '2026-10-23',
@@ -367,12 +367,26 @@ test('usa o fechamento do C6 para iniciar na fatura seguinte quando a compra oco
     creditCardBillForecastDate: null,
     creditCardBillPostDate: null,
   }));
+  const bills = [
+    {
+      id: 'c6-january-bill',
+      providerBillId: 'provider-c6-january',
+      cardId: 'c6-bandeirado-card',
+      referenceMonth: '2026-01',
+      closingDate: '2026-01-22',
+      source: 'PLUGGY_REBUILT',
+    },
+    {
+      id: 'c6-february-bill',
+      providerBillId: 'provider-c6-february',
+      cardId: 'c6-bandeirado-card',
+      referenceMonth: '2026-02',
+      closingDate: '2026-01-23',
+      source: 'PLUGGY_REBUILT',
+    },
+  ];
 
-  const purchase = buildInstallmentPurchases(
-    transactions,
-    [{ id: 'c6-bandeirado-card', closingDay: 22, closingDayProvided: true }],
-    []
-  )[0];
+  const purchase = buildInstallmentPurchases(transactions, bills)[0];
 
   assert.equal(purchase.purchaseDate, '2026-01-23');
   assert.equal(purchase.observedInstallments, 10);
@@ -387,28 +401,31 @@ test('usa o fechamento do C6 para iniciar na fatura seguinte quando a compra oco
   assert.equal(purchase.endMonth, '2027-07');
 });
 
-test('não trata o dia de fechamento padrão como dado confirmado', () => {
-  const purchase = buildInstallmentPurchases(
-    [tx(1, '2026-01-23', {
-      cardId: 'card-without-closing-date',
+test('não infere o mês seguinte quando não há fechamento de fatura real disponível', () => {
+  const purchase = buildInstallmentPurchases([
+    tx(1, '2026-01-23', {
+      cardId: 'card-without-bill-closing-date',
       creditCardPurchaseDate: '2026-01-23',
-    })],
-    [{ id: 'card-without-closing-date', closingDay: 1, closingDayProvided: false }],
-    []
-  )[0];
+    }),
+  ], [])[0];
 
   assert.equal(purchase.installmentSchedule[0].cycleMonth, '2026-01');
 });
 
-test('usa a fatura vinculada antes de inferir o ciclo pelo fechamento', () => {
+test('usa a fatura vinculada antes de inferir o primeiro ciclo pelo fechamento', () => {
   const purchase = buildInstallmentPurchases(
     [tx(1, '2026-01-23', {
       cardId: 'card-with-linked-bill',
       billId: 'bill-february',
       creditCardPurchaseDate: '2026-01-23',
     })],
-    [{ id: 'card-with-linked-bill', closingDay: 30, closingDayProvided: true }],
-    [{ id: 'bill-february', referenceMonth: '2026-02' }]
+    [{
+      id: 'bill-february',
+      providerBillId: 'provider-bill-february',
+      cardId: 'card-with-linked-bill',
+      referenceMonth: '2026-02',
+      closingDate: '2026-01-23',
+    }]
   )[0];
 
   assert.equal(purchase.installmentSchedule[0].cycleMonth, '2026-02');

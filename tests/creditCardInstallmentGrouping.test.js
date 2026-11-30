@@ -310,6 +310,36 @@ test('ajusta apenas a visualização quando o total do provedor diverge da soma 
   );
 });
 
+test('projeta as parcelas do C6 pelo ciclo explícito da fatura, não pela data da compra', () => {
+  const purchase = buildInstallmentPurchases([
+    tx(4, '2027-02-15', {
+      id: 'c6-bandeirado-installment-4',
+      cardId: 'c6-bandeirado-card',
+      description: 'COMPRA C6 BANDEIRADO 4/9',
+      creditCardInstallmentNumber: 4,
+      creditCardTotalInstallments: 9,
+      creditCardPurchaseDate: '2026-10-14',
+      creditCardBillForecastDate: '2027-02',
+    }),
+  ])[0];
+
+  assert.deepEqual(
+    purchase.installmentSchedule.map(item => item.cycleMonth),
+    [
+      '2026-11',
+      '2026-12',
+      '2027-01',
+      '2027-02',
+      '2027-03',
+      '2027-04',
+      '2027-05',
+      '2027-06',
+      '2027-07',
+    ]
+  );
+  assert.equal(purchase.endMonth, '2027-07');
+});
+
 test('completa plano de 8 parcelas e mantém a soma exata em centavos', () => {
   const purchase = buildInstallmentPurchases([
     tx(1, '2026-05-10', {

@@ -64,7 +64,7 @@ const bestInstallmentRecord = (current, candidate) => {
   return rank(candidate) > rank(current) ? candidate : current;
 };
 
-const getInstallmentRecord = transaction => {
+const getInstallmentRecord = (transaction, cardsById, billsById) => {
   if (!creditCardTransaction(transaction) || transaction.status === 'CANCELLED') return null;
 
   const metadata = transaction.creditCardMetadata || {};
@@ -89,6 +89,8 @@ const getInstallmentRecord = transaction => {
     : Number(descriptionMatch?.[2] || 0);
   const amountCents = Math.abs(Number(transaction.amountCents || 0));
   const cardId = String(transaction.cardId || transaction.accountId || '');
+  const card = cardsById.get(cardId);
+  const linkedBill = transaction.billId ? billsById.get(String(transaction.billId)) : null;
   const transactionDate = String(transaction.date || '').slice(0, 10);
 
   if (
@@ -124,11 +126,28 @@ const getInstallmentRecord = transaction => {
     || metadata.billPostDate
     || ''
   ).trim();
-  const cycleMonth = /^\d{4}-\d{2}$/.test(explicitCycle)
+  const explicitCycleMonth = /^\d{4}-\d{2}$/.test(explicitCycle)
     ? explicitCycle
     : isIsoDate(explicitCycle)
       ? monthOf(explicitCycle)
-      : monthOf(transactionDate);
+      : '';
+  const linkedBillMonth = /^\d{4}-\d{2}$/.test(String(linkedBill?.referenceMonth || '').slice(0, 7))
+    ? String(linkedBill.referenceMonth).slice(0, 7)
+    : '';
+  const closingDay = Number(card?.closingDay || 0);
+  const hasReliableClosingDay = (
+    card?.closingDayProvided === true
+    || card?.closingDaySource === 'PROVIDER'
+    || (Number.isInteger(closingDay) && closingDay >= 2 && closingDay <= 31)
+  );
+  const transactionDay = Number(transactionDate.slice(8, 10));
+  const cycleFromClosing = hasReliableClosingDay && transactionDay > closingDay
+    ? monthOf(shiftMonth(transactionDate, 1))
+    : monthOf(transactionDate);
+  // A data da compra pode cair depois do fechamento do cartão. Nesse caso,
+  // a primeira parcela pertence à fatura do mês seguinte, não ao mês da compra.
+  // Ciclo explícito da Pluggy e fatura vinculada continuam sendo autoritativos.
+  const cycleMonth = explicitCycleMonth || linkedBillMonth || cycleFromClosing;
   if (!/^\d{4}-\d{2}$/.test(cycleMonth)) return null;
 
   const providerTotalAmount = Number(
@@ -202,10 +221,12 @@ const groupAcceptsRecord = (group, record) => {
   return true;
 };
 
-export const buildInstallmentPurchases = (transactions = []) => {
+export const buildInstallmentPurchases = (transactions = [], cards = [], bills = []) => {
   const grouped = new Map();
+  const cardsById = new Map((Array.isArray(cards) ? cards : []).map(card => [String(card.id || ''), card]));
+  const billsById = new Map((Array.isArray(bills) ? bills : []).map(bill => [String(bill.id || ''), bill]));
   const records = (Array.isArray(transactions) ? transactions : [])
-    .map(getInstallmentRecord)
+    .map(transaction => getInstallmentRecord(transaction, cardsById, billsById))
     .filter(Boolean);
 
   // Reaplica os aliases salvos na mesclagem manual a parcelas importadas

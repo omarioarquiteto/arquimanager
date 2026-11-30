@@ -375,18 +375,17 @@ export const buildInstallmentPurchases = (transactions = [], cards = [], bills =
         missingNumbers.forEach(number => scheduledAmounts.set(number, 0));
       }
 
-      // Quando a instituição informa o ciclo real da fatura, ele é uma
-      // âncora mais precisa que a data da compra para projetar parcelas futuras.
-      // No C6 bandeirado, por exemplo, a compra pode ocorrer em outubro e a
-      // primeira parcela entrar na fatura de novembro.
-      const explicitCycleAnchors = Array.from(observedByNumber.values())
-        .filter(slot => slot.hasExplicitCycle && /^\d{4}-\d{2}$/.test(slot.cycleMonth))
+      // As parcelas já observadas são a âncora mais confiável para projetar
+      // as ausentes. O mês pode vir explicitamente da Pluggy, de uma fatura
+      // vinculada ou do fechamento do cartão quando a data recebida é a compra.
+      const observedCycleAnchors = Array.from(observedByNumber.values())
+        .filter(slot => /^\d{4}-\d{2}$/.test(slot.cycleMonth))
         .sort((a, b) => (
           a.installmentNumber - b.installmentNumber
           || a.cycleMonth.localeCompare(b.cycleMonth)
         ));
       const projectedCycleMonth = number => {
-        const anchor = explicitCycleAnchors.reduce((closest, candidate) => {
+        const anchor = observedCycleAnchors.reduce((closest, candidate) => {
           if (!closest) return candidate;
           const candidateDistance = Math.abs(candidate.installmentNumber - number);
           const closestDistance = Math.abs(closest.installmentNumber - number);

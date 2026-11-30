@@ -660,6 +660,7 @@ export default function PluggyConnectionsV2({
           availableCreditCents: credit.availableCreditLimit == null ? null : toCents(credit.availableCreditLimit),
           balanceCents: Math.abs(toCents(account.balance)),
           closingDay: credit.balanceCloseDate ? Number(dateOnly(credit.balanceCloseDate).slice(8, 10)) : 1,
+          closingDayProvided: Boolean(credit.balanceCloseDate),
           dueDay: credit.balanceDueDate ? Number(dateOnly(credit.balanceDueDate).slice(8, 10)) : 10,
           creditStatus: credit.status || null,
           lastBalanceSyncAt: data.fetchedAt,

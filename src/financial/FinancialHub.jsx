@@ -348,8 +348,8 @@ export default function FinancialHub({ appUser, projects = [], clients = [], db 
   // As parcelas futuras são projetadas apenas nesta tabela; nenhum lançamento
   // financeiro nem fatura é criado por essa projeção.
   const installmentPurchases = useMemo(
-    () => buildInstallmentPurchases(transactions, cards, bills),
-    [transactions, cards, bills]
+    () => buildInstallmentPurchases(transactions, bills),
+    [transactions, bills]
   );
 
   const installmentMonths = useMemo(() => {

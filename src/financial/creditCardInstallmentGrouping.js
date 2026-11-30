@@ -140,7 +140,7 @@ const getInstallmentRecord = (transaction, billsById, billsByCardId) => {
     ? (billsByCardId.get(cardId) || [])
       .filter(bill => (
         bill.providerBillId
-        && /^d{4}-d{2}$/.test(String(bill.referenceMonth || '').slice(0, 7))
+        && /^\d{4}-\d{2}$/.test(String(bill.referenceMonth || '').slice(0, 7))
         && isIsoDate(String(bill.officialClosingDate || bill.closingDate || '').slice(0, 10))
         && String(bill.officialClosingDate || bill.closingDate).slice(0, 10) >= purchaseDate
       ))

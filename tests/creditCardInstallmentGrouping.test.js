@@ -28,6 +28,13 @@ test('agrupa as parcelas da mesma compra removendo o sufixo n/n antes de normali
     '2026-01': 12500,
     '2026-02': 12500,
     '2026-03': 12500,
+    '2026-04': 12500,
+    '2026-05': 12500,
+    '2026-06': 12500,
+    '2026-07': 12500,
+    '2026-08': 12500,
+    '2026-09': 12500,
+    '2026-10': 12500,
   });
 });
 
@@ -169,6 +176,10 @@ test('mesclagem manual une lançamentos de compras diferentes e conserva os IDs 
   assert.deepEqual(purchases[0].monthly, {
     '2026-11': 4250,
     '2026-12': 4250,
+    '2027-01': 4250,
+    '2027-02': 4250,
+    '2027-03': 4250,
+    '2027-04': 4250,
   });
 });
 

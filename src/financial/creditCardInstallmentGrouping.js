@@ -64,7 +64,7 @@ const bestInstallmentRecord = (current, candidate) => {
   return rank(candidate) > rank(current) ? candidate : current;
 };
 
-const getInstallmentRecord = (transaction, cardsById, billsById) => {
+const getInstallmentRecord = (transaction, billsById, billsByCardId) => {
   if (!creditCardTransaction(transaction) || transaction.status === 'CANCELLED') return null;
 
   const metadata = transaction.creditCardMetadata || {};
@@ -89,7 +89,6 @@ const getInstallmentRecord = (transaction, cardsById, billsById) => {
     : Number(descriptionMatch?.[2] || 0);
   const amountCents = Math.abs(Number(transaction.amountCents || 0));
   const cardId = String(transaction.cardId || transaction.accountId || '');
-  const card = cardsById.get(cardId);
   const linkedBill = transaction.billId ? billsById.get(String(transaction.billId)) : null;
   const transactionDate = String(transaction.date || '').slice(0, 10);
 
@@ -134,20 +133,33 @@ const getInstallmentRecord = (transaction, cardsById, billsById) => {
   const linkedBillMonth = /^\d{4}-\d{2}$/.test(String(linkedBill?.referenceMonth || '').slice(0, 7))
     ? String(linkedBill.referenceMonth).slice(0, 7)
     : '';
-  const closingDay = Number(card?.closingDay || 0);
-  const hasReliableClosingDay = (
-    card?.closingDayProvided === true
-    || card?.closingDaySource === 'PROVIDER'
-    || (Number.isInteger(closingDay) && closingDay >= 2 && closingDay <= 31)
-  );
-  const transactionDay = Number(transactionDate.slice(8, 10));
-  const cycleFromClosing = hasReliableClosingDay && transactionDay > closingDay
-    ? monthOf(shiftMonth(transactionDate, 1))
-    : monthOf(transactionDate);
-  // A data da compra pode cair depois do fechamento do cartão. Nesse caso,
-  // a primeira parcela pertence à fatura do mês seguinte, não ao mês da compra.
-  // Ciclo explícito da Pluggy e fatura vinculada continuam sendo autoritativos.
-  const cycleMonth = explicitCycleMonth || linkedBillMonth || cycleFromClosing;
+  // O balanceCloseDate da conta Pluggy é uma data de fotografia do saldo,
+  // não o dia de corte recorrente do cartão. Para a 1ª parcela, usamos a
+  // primeira fatura oficial cujo fechamento ocorreu na data da compra ou depois.
+  const firstBillAfterPurchase = installmentNumber === 1 && purchaseDate === transactionDate
+    ? (billsByCardId.get(cardId) || [])
+      .filter(bill => (
+        bill.providerBillId
+        && /^d{4}-d{2}$/.test(String(bill.referenceMonth || '').slice(0, 7))
+        && isIsoDate(String(bill.officialClosingDate || bill.closingDate || '').slice(0, 10))
+        && String(bill.officialClosingDate || bill.closingDate).slice(0, 10) >= purchaseDate
+      ))
+      .sort((a, b) => String(a.officialClosingDate || a.closingDate).localeCompare(String(b.officialClosingDate || b.closingDate)))[0]
+    : null;
+  const firstBillCycleMonth = firstBillAfterPurchase
+    ? String(firstBillAfterPurchase.referenceMonth).slice(0, 7)
+    : '';
+  const cycleSource = explicitCycleMonth
+    ? 'EXPLICIT'
+    : linkedBillMonth
+      ? 'LINKED_BILL'
+      : firstBillCycleMonth
+        ? 'BILL_CLOSING'
+        : 'TRANSACTION_DATE';
+  const cycleMonth = explicitCycleMonth
+    || linkedBillMonth
+    || firstBillCycleMonth
+    || monthOf(transactionDate);
   if (!/^\d{4}-\d{2}$/.test(cycleMonth)) return null;
 
   const providerTotalAmount = Number(
@@ -169,6 +181,7 @@ const getInstallmentRecord = (transaction, cardsById, billsById) => {
     amountCents,
     providerPurchaseTotalCents,
     cycleMonth,
+    cycleSource,
     installmentNumber,
     type: String(transaction.type || 'EXPENSE').toUpperCase(),
     transactionId: String(transaction.id || transaction.providerTransactionId || ''),
@@ -221,12 +234,19 @@ const groupAcceptsRecord = (group, record) => {
   return true;
 };
 
-export const buildInstallmentPurchases = (transactions = [], cards = [], bills = []) => {
+export const buildInstallmentPurchases = (transactions = [], bills = []) => {
   const grouped = new Map();
-  const cardsById = new Map((Array.isArray(cards) ? cards : []).map(card => [String(card.id || ''), card]));
-  const billsById = new Map((Array.isArray(bills) ? bills : []).map(bill => [String(bill.id || ''), bill]));
+  const safeBills = Array.isArray(bills) ? bills : [];
+  const billsById = new Map(safeBills.map(bill => [String(bill.id || ''), bill]));
+  const billsByCardId = new Map();
+  safeBills.forEach(bill => {
+    const cardId = String(bill.cardId || '');
+    if (!cardId) return;
+    if (!billsByCardId.has(cardId)) billsByCardId.set(cardId, []);
+    billsByCardId.get(cardId).push(bill);
+  });
   const records = (Array.isArray(transactions) ? transactions : [])
-    .map(transaction => getInstallmentRecord(transaction, cardsById, billsById))
+    .map(transaction => getInstallmentRecord(transaction, billsById, billsByCardId))
     .filter(Boolean);
 
   // Reaplica os aliases salvos na mesclagem manual a parcelas importadas
@@ -287,6 +307,9 @@ export const buildInstallmentPurchases = (transactions = [], cards = [], bills =
       group.manualPurchaseGroupAliases.add(manualPurchaseAlias(record));
       record.manualPurchaseGroupAliases.forEach(alias => group.manualPurchaseGroupAliases.add(alias));
       if (record.purchaseDate < group.purchaseDate) group.purchaseDate = record.purchaseDate;
+      if (record.installmentNumber === 1 && record.cycleSource === 'BILL_CLOSING') {
+        group.firstBillCycleMonth = record.cycleMonth;
+      }
       // Quando registros da mesma compra trazem descrições equivalentes,
       // conserva a versão mais completa para exibição na tabela.
       if (record.description.length > group.description.length) {
@@ -298,6 +321,7 @@ export const buildInstallmentPurchases = (transactions = [], cards = [], bills =
         installmentNumber: record.installmentNumber,
         amountCents: record.amountCents,
         cycleMonth: record.cycleMonth,
+        cycleSource: record.cycleSource,
         transactionId: record.transactionId,
         providerTransactionId: record.providerTransactionId,
         status: record.status,
@@ -375,11 +399,23 @@ export const buildInstallmentPurchases = (transactions = [], cards = [], bills =
         missingNumbers.forEach(number => scheduledAmounts.set(number, 0));
       }
 
-      // As parcelas já observadas são a âncora mais confiável para projetar
-      // as ausentes. O mês pode vir explicitamente da Pluggy, de uma fatura
-      // vinculada ou do fechamento do cartão quando a data recebida é a compra.
+      // Quando a data da parcela 1 é a própria data da compra, a fatura
+      // efetiva pode começar no ciclo seguinte. Nesse caso, deslocamos também
+      // as parcelas importadas que só trouxeram a data da compra/postagem, mas
+      // não têm billId nem ciclo explícito. Dados explícitos nunca são alterados.
+      const cycleMonthForObserved = (number, slot) => {
+        if (
+          group.firstBillCycleMonth
+          && slot.cycleSource === 'TRANSACTION_DATE'
+          && slot.cycleMonth === monthOf(shiftMonth(group.purchaseDate, number - 1))
+        ) {
+          return monthOf(shiftMonth(`${group.firstBillCycleMonth}-01`, number - 1));
+        }
+        return slot.cycleMonth;
+      };
       const observedCycleAnchors = Array.from(observedByNumber.values())
         .filter(slot => /^\d{4}-\d{2}$/.test(slot.cycleMonth))
+        .map(slot => ({ ...slot, cycleMonth: cycleMonthForObserved(slot.installmentNumber, slot) }))
         .sort((a, b) => (
           a.installmentNumber - b.installmentNumber
           || a.cycleMonth.localeCompare(b.cycleMonth)
@@ -406,7 +442,9 @@ export const buildInstallmentPurchases = (transactions = [], cards = [], bills =
       const projectedMonthly = {};
       const installmentSchedule = installmentNumbers.map(number => {
         const importedSlot = observedByNumber.get(String(number));
-        const cycleMonth = importedSlot?.cycleMonth || projectedCycleMonth(number);
+        const cycleMonth = importedSlot
+          ? cycleMonthForObserved(number, importedSlot)
+          : projectedCycleMonth(number);
         const amountCents = Number(scheduledAmounts.get(number) || 0);
         monthly[cycleMonth] = Number(monthly[cycleMonth] || 0) + amountCents;
         if (!importedSlot) {

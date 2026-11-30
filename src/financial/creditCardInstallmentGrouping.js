@@ -354,13 +354,39 @@ export const buildInstallmentPurchases = (transactions = []) => {
         missingNumbers.forEach(number => scheduledAmounts.set(number, 0));
       }
 
+      // Quando a instituição informa o ciclo real da fatura, ele é uma
+      // âncora mais precisa que a data da compra para projetar parcelas futuras.
+      // No C6 bandeirado, por exemplo, a compra pode ocorrer em outubro e a
+      // primeira parcela entrar na fatura de novembro.
+      const explicitCycleAnchors = Array.from(observedByNumber.values())
+        .filter(slot => slot.hasExplicitCycle && /^\d{4}-\d{2}$/.test(slot.cycleMonth))
+        .sort((a, b) => (
+          a.installmentNumber - b.installmentNumber
+          || a.cycleMonth.localeCompare(b.cycleMonth)
+        ));
+      const projectedCycleMonth = number => {
+        const anchor = explicitCycleAnchors.reduce((closest, candidate) => {
+          if (!closest) return candidate;
+          const candidateDistance = Math.abs(candidate.installmentNumber - number);
+          const closestDistance = Math.abs(closest.installmentNumber - number);
+          return candidateDistance < closestDistance ? candidate : closest;
+        }, null);
+        if (anchor) {
+          const shiftedMonth = shiftMonth(
+            `${anchor.cycleMonth}-01`,
+            number - anchor.installmentNumber
+          );
+          if (shiftedMonth) return monthOf(shiftedMonth);
+        }
+        return monthOf(shiftMonth(group.purchaseDate, number - 1))
+          || monthOf(group.purchaseDate);
+      };
+
       const monthly = {};
       const projectedMonthly = {};
       const installmentSchedule = installmentNumbers.map(number => {
         const importedSlot = observedByNumber.get(String(number));
-        const cycleMonth = importedSlot?.cycleMonth
-          || monthOf(shiftMonth(group.purchaseDate, number - 1))
-          || monthOf(group.purchaseDate);
+        const cycleMonth = importedSlot?.cycleMonth || projectedCycleMonth(number);
         const amountCents = Number(scheduledAmounts.get(number) || 0);
         monthly[cycleMonth] = Number(monthly[cycleMonth] || 0) + amountCents;
         if (!importedSlot) {
